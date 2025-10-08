@@ -1,0 +1,2275 @@
+import React, { useState, useEffect } from 'react';
+import { Calendar, Clock, Users, DollarSign, Settings, LogOut, Edit, Trash2, Plus, Save, X, AlertCircle, CheckCircle, XCircle } from 'lucide-react';
+
+const AttendanceSystem = () => {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [employees, setEmployees] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+  const [customAdjustments, setCustomAdjustments] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [pendingChanges, setPendingChanges] = useState([]);
+  const [settings, setSettings] = useState({
+    workStartTime: '08:00',
+    workEndTime: '18:00',
+    dataRetentionDays: 35,
+    notificationDays: 32
+  });
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [notifications, setNotifications] = useState([]);
+  const [payrollSummaries, setPayrollSummaries] = useState([]);
+
+  const EMPLOYEE_TYPES = {
+    driver: {
+      name: 'ယာဥ်မောင်း',
+      baseSalary: 16000,
+      otRate: 0.8333,
+      lateDeductionRate: 3,
+      earlyLeaveDeductionRate: 3
+    },
+    generalMale: {
+      name: 'အထွေထွေဝန်ထမ်း(အမျိုးသား)',
+      baseSalary: 12000,
+      otRate: 0.8333,
+      lateDeductionRate: 3,
+      earlyLeaveDeductionRate: 3
+    },
+    coordinatorFemale: {
+      name: 'အထွေထွေစီမံဝန်ထမ်း(အမျိုးသမီး)',
+      baseSalary: 10500,
+      otRate: 1,
+      lateDeductionRate: 3,
+      earlyLeaveDeductionRate: 3
+    },
+    generalFemale: {
+      name: 'အထွေထွေဝန်ထမ်း(အမျိုးသမီး)',
+      baseSalary: 9000,
+      otRate: 0.8333,
+      lateDeductionRate: 3,
+      earlyLeaveDeductionRate: 3
+    }
+  };
+
+  const DAYS_MM = ['တနင်္ဂနွေ', 'တနင်္လာ', 'အင်္ဂါ', 'ဗုဒ္ဓဟူး', 'ကြာသပတေး', 'သောကြာ', 'စနေ'];
+
+  // Format date as dd-mm-yyyy
+  const formatDate = (date) => {
+    const d = new Date(date);
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    return `${day}-${month}-${year}`;
+  };
+
+  // Get Myanmar day name
+  const getMyanmarDay = (date) => {
+    const d = new Date(date);
+    return DAYS_MM[d.getDay()];
+  };
+
+  // Check if date is a rest day based on complex rules
+  const isRestDay = (date, hasFullSundayOff) => {
+    const d = new Date(date);
+    const dayOfWeek = d.getDay();
+    
+    // If employee has full Sunday off privilege
+    if (hasFullSundayOff && dayOfWeek === 0) {
+      return true;
+    }
+
+    // Only Sunday can be rest day
+    if (dayOfWeek !== 0) {
+      return false;
+    }
+
+    // Get week number of month (1-4)
+    const dayOfMonth = d.getDate();
+    const weekOfMonth = Math.ceil(dayOfMonth / 7);
+
+    // Week 3 and 4 Sundays are rest days
+    return weekOfMonth === 3 || weekOfMonth === 4;
+  };
+
+  // Calculate deduction for working on week 1/2 Sunday
+  const calculateSundayDeduction = (date, hasFullSundayOff, dailySalary) => {
+    if (hasFullSundayOff) return 0; // No deduction for privileged employees
+
+    const d = new Date(date);
+    const dayOfWeek = d.getDay();
+    
+    if (dayOfWeek !== 0) return 0; // Not Sunday
+
+    const dayOfMonth = d.getDate();
+    const weekOfMonth = Math.ceil(dayOfMonth / 7);
+
+    // Week 1 or 2 Sunday - deduct 1 day salary
+    if (weekOfMonth === 1 || weekOfMonth === 2) {
+      return dailySalary;
+    }
+
+    return 0;
+  };
+
+  useEffect(() => {
+    const loadedEmployees = JSON.parse(localStorage.getItem('employees') || '[]');
+    const loadedAttendance = JSON.parse(localStorage.getItem('attendance') || '[]');
+    const loadedUsers = JSON.parse(localStorage.getItem('users') || '[]');
+    const loadedAdjustments = JSON.parse(localStorage.getItem('customAdjustments') || '[]');
+    const loadedSettings = JSON.parse(localStorage.getItem('settings') || JSON.stringify(settings));
+    const loadedNotifications = JSON.parse(localStorage.getItem('notifications') || '[]');
+    const loadedPendingChanges = JSON.parse(localStorage.getItem('pendingChanges') || '[]');
+    const loadedPayrollSummaries = JSON.parse(localStorage.getItem('payrollSummaries') || '[]');
+
+    setEmployees(loadedEmployees);
+    setAttendance(loadedAttendance);
+    setCustomAdjustments(loadedAdjustments);
+    setSettings(loadedSettings);
+    setNotifications(loadedNotifications);
+    setPendingChanges(loadedPendingChanges);
+    setPayrollSummaries(loadedPayrollSummaries);
+
+    if (loadedUsers.length === 0) {
+      const defaultAdmin = {
+        id: 'admin-1',
+        username: 'admin',
+        password: 'admin123',
+        role: 'admin',
+        name: 'System Admin'
+      };
+      setUsers([defaultAdmin]);
+      localStorage.setItem('users', JSON.stringify([defaultAdmin]));
+    } else {
+      setUsers(loadedUsers);
+    }
+
+    checkDataRetention();
+  }, []);
+
+  useEffect(() => {
+    if (employees.length >= 0) localStorage.setItem('employees', JSON.stringify(employees));
+  }, [employees]);
+
+  useEffect(() => {
+    if (attendance.length >= 0) localStorage.setItem('attendance', JSON.stringify(attendance));
+  }, [attendance]);
+
+  useEffect(() => {
+    if (users.length > 0) localStorage.setItem('users', JSON.stringify(users));
+  }, [users]);
+
+  useEffect(() => {
+    if (customAdjustments.length >= 0) localStorage.setItem('customAdjustments', JSON.stringify(customAdjustments));
+  }, [customAdjustments]);
+
+  useEffect(() => {
+    localStorage.setItem('settings', JSON.stringify(settings));
+  }, [settings]);
+
+  useEffect(() => {
+    localStorage.setItem('notifications', JSON.stringify(notifications));
+  }, [notifications]);
+
+  useEffect(() => {
+    if (pendingChanges.length >= 0) localStorage.setItem('pendingChanges', JSON.stringify(pendingChanges));
+  }, [pendingChanges]);
+
+  useEffect(() => {
+    if (payrollSummaries.length >= 0) localStorage.setItem('payrollSummaries', JSON.stringify(payrollSummaries));
+  }, [payrollSummaries]);
+
+  const checkDataRetention = () => {
+    const today = new Date();
+    const allAttendance = JSON.parse(localStorage.getItem('attendance') || '[]');
+    
+    allAttendance.forEach(record => {
+      const recordDate = new Date(record.date);
+      const daysDiff = Math.floor((today - recordDate) / (1000 * 60 * 60 * 24));
+      
+      if (daysDiff >= settings.notificationDays && daysDiff < settings.dataRetentionDays) {
+        const existingNotif = notifications.find(n => n.recordId === record.id);
+        if (!existingNotif) {
+          addNotification({
+            id: `notif-${Date.now()}`,
+            recordId: record.id,
+            type: 'data-retention',
+            message: `${settings.dataRetentionDays - daysDiff} ရက်အကြာတွင် ${formatDate(record.date)} ရက်စွဲ၏ မှတ်တမ်းများကို ဖျက်သိမ်းမည်`,
+            date: new Date().toISOString(),
+            acknowledged: false
+          });
+        }
+      }
+    });
+  };
+
+  const addNotification = (notification) => {
+    setNotifications(prev => [...prev, notification]);
+  };
+
+  const acknowledgeNotification = (notifId) => {
+    setNotifications(prev => prev.map(n => 
+      n.id === notifId ? { ...n, acknowledged: true } : n
+    ));
+  };
+
+  const deleteOldRecords = () => {
+    const today = new Date();
+    const filteredAttendance = attendance.filter(record => {
+      const recordDate = new Date(record.date);
+      const daysDiff = Math.floor((today - recordDate) / (1000 * 60 * 60 * 24));
+      return daysDiff < settings.dataRetentionDays;
+    });
+    setAttendance(filteredAttendance);
+    setNotifications(prev => prev.filter(n => n.type !== 'data-retention'));
+  };
+
+  const handleLogin = (username, password) => {
+    const user = users.find(u => u.username === username && u.password === password);
+    if (user) {
+      setCurrentUser(user);
+      return true;
+    }
+    return false;
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setActiveTab('dashboard');
+  };
+
+  const addEmployee = (employee) => {
+    const employeeType = EMPLOYEE_TYPES[employee.type];
+    const newEmployee = {
+      ...employee,
+      id: `emp-${Date.now()}`,
+      baseSalary: employeeType.baseSalary,
+      otRate: employeeType.otRate,
+      lateDeductionRate: employeeType.lateDeductionRate,
+      earlyLeaveDeductionRate: employeeType.earlyLeaveDeductionRate,
+      createdAt: new Date().toISOString()
+    };
+    setEmployees(prev => [...prev, newEmployee]);
+  };
+
+  const updateEmployee = (id, updatedData) => {
+    if (updatedData.type) {
+      const employeeType = EMPLOYEE_TYPES[updatedData.type];
+      updatedData.baseSalary = employeeType.baseSalary;
+      updatedData.otRate = employeeType.otRate;
+      updatedData.lateDeductionRate = employeeType.lateDeductionRate;
+      updatedData.earlyLeaveDeductionRate = employeeType.earlyLeaveDeductionRate;
+    }
+    setEmployees(prev => prev.map(emp => 
+      emp.id === id ? { ...emp, ...updatedData } : emp
+    ));
+  };
+
+  const deleteEmployee = (id) => {
+    if (confirm('ဝန်ထမ်းကို ဖျက်ရန် သေချာပါသလား?')) {
+      setEmployees(prev => prev.filter(emp => emp.id !== id));
+    }
+  };
+
+  const checkIn = (employeeId) => {
+    const today = new Date().toISOString().split('T')[0];
+    const existingRecord = attendance.find(a => 
+      a.employeeId === employeeId && a.date === today
+    );
+
+    if (existingRecord) {
+      alert('ယနေ့အတွက် အလုပ်ဝင်ချိန် မှတ်တမ်းထည့်ပြီးပါပြီ');
+      return;
+    }
+
+    const now = new Date();
+    const checkInTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    
+    const newRecord = {
+      id: `att-${Date.now()}`,
+      employeeId,
+      date: today,
+      checkIn: checkInTime,
+      checkOut: null,
+      status: 'checked-in',
+      calculations: {}
+    };
+
+    setAttendance(prev => [...prev, newRecord]);
+  };
+
+  const checkOut = (recordId) => {
+    const now = new Date();
+    const checkOutTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    
+    setAttendance(prev => prev.map(record => {
+      if (record.id === recordId) {
+        const employee = employees.find(e => e.id === record.employeeId);
+        const calculations = calculatePayroll(record.checkIn, checkOutTime, employee, record.date);
+        return {
+          ...record,
+          checkOut: checkOutTime,
+          status: 'completed',
+          calculations
+        };
+      }
+      return record;
+    }));
+  };
+
+  const calculatePayroll = (checkIn, checkOut, employee, date) => {
+    const [startHour, startMin] = settings.workStartTime.split(':').map(Number);
+    const [endHour, endMin] = settings.workEndTime.split(':').map(Number);
+    const [inHour, inMin] = checkIn.split(':').map(Number);
+    const [outHour, outMin] = checkOut.split(':').map(Number);
+
+    const workStart = startHour * 60 + startMin;
+    const workEnd = endHour * 60 + endMin;
+    const actualIn = inHour * 60 + inMin;
+    const actualOut = outHour * 60 + outMin;
+
+    let lateMinutes = 0;
+    let earlyLeaveMinutes = 0;
+    let otMinutes = 0;
+
+    if (actualIn > workStart) {
+      lateMinutes = actualIn - workStart;
+    }
+
+    if (actualOut < workEnd) {
+      earlyLeaveMinutes = workEnd - actualOut;
+    }
+
+    if (actualOut > workEnd) {
+      otMinutes = actualOut - workEnd;
+    }
+
+    const lateDeduction = lateMinutes * employee.lateDeductionRate;
+    const earlyLeaveDeduction = earlyLeaveMinutes * employee.earlyLeaveDeductionRate;
+    const otPayment = otMinutes * employee.otRate;
+
+    // Calculate Sunday deduction
+    const dailySalary = employee.baseSalary / 30; // Approximate daily salary
+    const sundayDeduction = calculateSundayDeduction(date, employee.hasFullSundayOff, dailySalary);
+
+    return {
+      lateMinutes,
+      earlyLeaveMinutes,
+      otMinutes,
+      lateDeduction,
+      earlyLeaveDeduction,
+      otPayment,
+      sundayDeduction,
+      totalDeduction: lateDeduction + earlyLeaveDeduction + sundayDeduction,
+      totalBonus: otPayment
+    };
+  };
+
+  // Manager creates pending change
+  const createPendingChange = (changeData) => {
+    const newChange = {
+      ...changeData,
+      id: `pending-${Date.now()}`,
+      createdBy: currentUser.id,
+      createdAt: new Date().toISOString(),
+      status: 'pending'
+    };
+    setPendingChanges(prev => [...prev, newChange]);
+    
+    // Notify admin
+    addNotification({
+      id: `notif-${Date.now()}`,
+      type: 'pending-approval',
+      message: `${currentUser.name} မှ ${changeData.type === 'attendance' ? 'မှတ်တမ်း' : 'အချက်အလက်'} ပြင်ဆင်ချက် အတည်ပြုရန် စောင့်ဆိုင်းနေသည်`,
+      date: new Date().toISOString(),
+      acknowledged: false,
+      pendingChangeId: newChange.id
+    });
+  };
+
+  // Admin approves/rejects pending change
+  const handlePendingChange = (changeId, action) => {
+    const change = pendingChanges.find(c => c.id === changeId);
+    if (!change) return;
+
+    if (action === 'approve') {
+      if (change.type === 'attendance') {
+        if (change.action === 'create') {
+          const employee = employees.find(e => e.id === change.data.employeeId);
+          const calculations = change.data.checkOut 
+            ? calculatePayroll(change.data.checkIn, change.data.checkOut, employee, change.data.date)
+            : {};
+          
+          const newRecord = {
+            id: `att-${Date.now()}`,
+            ...change.data,
+            calculations,
+            status: change.data.checkOut ? 'completed' : 'checked-in'
+          };
+          setAttendance(prev => [...prev, newRecord]);
+        } else if (change.action === 'update') {
+          setAttendance(prev => prev.map(record => {
+            if (record.id === change.recordId) {
+              const employee = employees.find(e => e.id === record.employeeId);
+              const calculations = change.data.checkOut 
+                ? calculatePayroll(change.data.checkIn, change.data.checkOut, employee, change.data.date || record.date)
+                : {};
+              return {
+                ...record,
+                ...change.data,
+                calculations,
+                status: change.data.checkOut ? 'completed' : record.status
+              };
+            }
+            return record;
+          }));
+        } else if (change.action === 'delete') {
+          setAttendance(prev => prev.filter(r => r.id !== change.recordId));
+        }
+      }
+    }
+
+    setPendingChanges(prev => prev.map(c => 
+      c.id === changeId ? { ...c, status: action === 'approve' ? 'approved' : 'rejected', reviewedAt: new Date().toISOString() } : c
+    ));
+
+    setNotifications(prev => prev.filter(n => n.pendingChangeId !== changeId));
+  };
+
+  const addCustomAdjustment = (adjustment) => {
+    const newAdjustment = {
+      ...adjustment,
+      id: `adj-${Date.now()}`,
+      createdAt: new Date().toISOString()
+    };
+    setCustomAdjustments(prev => [...prev, newAdjustment]);
+  };
+
+  if (!currentUser) {
+    return <LoginScreen onLogin={handleLogin} />;
+  }
+
+  if (currentUser.role === 'employee') {
+    return <EmployeeView 
+      user={currentUser} 
+      employees={employees}
+      attendance={attendance}
+      onCheckIn={checkIn}
+      onCheckOut={checkOut}
+      onLogout={handleLogout}
+      formatDate={formatDate}
+      getMyanmarDay={getMyanmarDay}
+    />;
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="bg-blue-600 text-white p-4 shadow-lg">
+        <div className="max-w-7xl mx-auto flex justify-between items-center">
+          <div>
+            <h1 className="text-2xl font-bold">ဝန်ထမ်းအလုပ်ချိန် ထိန်းချုပ်စနစ်</h1>
+            <p className="text-blue-100 text-sm">{currentUser.name} ({currentUser.role})</p>
+          </div>
+          <button 
+            onClick={handleLogout}
+            className="flex items-center gap-2 bg-blue-700 hover:bg-blue-800 px-4 py-2 rounded-lg transition"
+          >
+            <LogOut size={20} />
+            <span>ထွက်မည်</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Notifications */}
+      {notifications.filter(n => !n.acknowledged).length > 0 && (
+        <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 max-w-7xl mx-auto mt-4">
+          <div className="flex items-start">
+            <AlertCircle className="text-yellow-400 mr-3 flex-shrink-0" size={24} />
+            <div className="flex-1">
+              <h3 className="font-semibold text-yellow-800 mb-2">သတိပေးချက်များ</h3>
+              {notifications.filter(n => !n.acknowledged).map(notif => (
+                <div key={notif.id} className="flex justify-between items-center mb-2 bg-white p-3 rounded">
+                  <p className="text-yellow-700">{notif.message}</p>
+                  <button 
+                    onClick={() => acknowledgeNotification(notif.id)}
+                    className="text-yellow-600 hover:text-yellow-800 text-sm underline ml-4"
+                  >
+                    သိရှိပြီး
+                  </button>
+                </div>
+              ))}
+              {currentUser.role === 'admin' && notifications.some(n => n.type === 'data-retention' && !n.acknowledged) && (
+                <button 
+                  onClick={deleteOldRecords}
+                  className="mt-2 bg-yellow-600 text-white px-4 py-2 rounded hover:bg-yellow-700"
+                >
+                  ဟောင်းနွမ်းသောမှတ်တမ်းများကို ဖျက်ရန် လက်ခံပါသည်
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pending Approvals for Admin */}
+      {currentUser.role === 'admin' && pendingChanges.filter(c => c.status === 'pending').length > 0 && (
+        <div className="bg-blue-50 border-l-4 border-blue-400 p-4 max-w-7xl mx-auto mt-4">
+          <div className="flex items-start">
+            <AlertCircle className="text-blue-400 mr-3 flex-shrink-0" size={24} />
+            <div className="flex-1">
+              <h3 className="font-semibold text-blue-800 mb-2">အတည်ပြုရန် စောင့်ဆိုင်းနေသော ပြင်ဆင်ချက်များ ({pendingChanges.filter(c => c.status === 'pending').length})</h3>
+              <button
+                onClick={() => setActiveTab('pending')}
+                className="text-blue-600 hover:text-blue-800 text-sm underline"
+              >
+                ကြည့်ရှုရန်
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white border-b max-w-7xl mx-auto mt-4 rounded-t-lg">
+        <div className="flex gap-4 p-2 flex-wrap">
+          {['dashboard', 'employees', 'attendance', 'adjustments', currentUser.role === 'admin' && 'payroll', currentUser.role === 'admin' && 'pending', 'settings'].filter(Boolean).map(tab => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`px-4 py-2 rounded-lg transition ${
+                activeTab === tab 
+                  ? 'bg-blue-600 text-white' 
+                  : 'hover:bg-gray-100'
+              }`}
+            >
+              {tab === 'dashboard' && 'ပင်မစာမျက်နှာ'}
+              {tab === 'employees' && 'ဝန်ထမ်းများ'}
+              {tab === 'attendance' && 'မှတ်တမ်းများ'}
+              {tab === 'adjustments' && 'ပေးချေ/ဖြတ်တောက်'}
+              {tab === 'payroll' && 'လစာစာရင်း'}
+              {tab === 'pending' && `အတည်ပြုရန် (${pendingChanges.filter(c => c.status === 'pending').length})`}
+              {tab === 'settings' && 'ဆက်တင်များ'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto bg-white rounded-b-lg shadow-lg p-6 min-h-screen">
+        {activeTab === 'dashboard' && (
+          <DashboardView 
+            employees={employees}
+            attendance={attendance}
+            customAdjustments={customAdjustments}
+            formatDate={formatDate}
+            getMyanmarDay={getMyanmarDay}
+          />
+        )}
+        {activeTab === 'employees' && (
+          <EmployeesManagement
+            employees={employees}
+            onAdd={addEmployee}
+            onUpdate={updateEmployee}
+            onDelete={deleteEmployee}
+            currentUser={currentUser}
+            EMPLOYEE_TYPES={EMPLOYEE_TYPES}
+          />
+        )}
+        {activeTab === 'attendance' && (
+          <AttendanceManagement
+            employees={employees}
+            attendance={attendance}
+            setAttendance={setAttendance}
+            currentUser={currentUser}
+            calculatePayroll={calculatePayroll}
+            createPendingChange={createPendingChange}
+            formatDate={formatDate}
+            getMyanmarDay={getMyanmarDay}
+          />
+        )}
+        {activeTab === 'adjustments' && (
+          <AdjustmentsManagement
+            employees={employees}
+            customAdjustments={customAdjustments}
+            onAdd={addCustomAdjustment}
+            onDelete={(id) => setCustomAdjustments(prev => prev.filter(a => a.id !== id))}
+            formatDate={formatDate}
+          />
+        )}
+        {activeTab === 'payroll' && currentUser.role === 'admin' && (
+          <PayrollSummary
+            employees={employees}
+            attendance={attendance}
+            customAdjustments={customAdjustments}
+            payrollSummaries={payrollSummaries}
+            setPayrollSummaries={setPayrollSummaries}
+            formatDate={formatDate}
+            getMyanmarDay={getMyanmarDay}
+          />
+        )}
+        {activeTab === 'pending' && currentUser.role === 'admin' && (
+          <PendingApprovals
+            pendingChanges={pendingChanges}
+            employees={employees}
+            attendance={attendance}
+            onApprove={(id) => handlePendingChange(id, 'approve')}
+            onReject={(id) => handlePendingChange(id, 'reject')}
+            formatDate={formatDate}
+            getMyanmarDay={getMyanmarDay}
+          />
+        )}
+        {activeTab === 'settings' && currentUser.role === 'admin' && (
+          <SettingsManagement
+            settings={settings}
+            setSettings={setSettings}
+            users={users}
+            setUsers={setUsers}
+            employees={employees}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
+const LoginScreen = ({ onLogin }) => {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+
+  const handleSubmit = () => {
+    if (onLogin(username, password)) {
+      setError('');
+    } else {
+      setError('အသုံးပြုသူအမည် သို့မဟုတ် စကားဝှက် မှားယွင်းနေပါသည်');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
+        <div className="text-center mb-8">
+          <h1 className="text-3xl font-bold text-gray-800 mb-2">ဝန်ထမ်းစနစ်</h1>
+          <p className="text-gray-600">အလုပ်ချိန် ထိန်းချုပ်စနစ်</p>
+        </div>
+        
+        <div className="space-y-4">
+          <div>
+            <label className="block text-gray-700 mb-2 font-medium">အသုံးပြုသူအမည်</label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSubmit()}
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="username"
+            />
+          </div>
+          
+          <div>
+            <label className="block text-gray-700 mb-2 font-medium">စကားဝှက်</label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSubmit()}
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="password"
+            />
+          </div>
+
+          {error && (
+            <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm">
+              {error}
+            </div>
+          )}
+
+          <button
+            onClick={handleSubmit}
+            className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition font-medium text-lg"
+          >
+            ဝင်မည်
+          </button>
+        </div>
+
+        <div className="mt-6 p-4 bg-gray-50 rounded-lg">
+          <p className="text-sm text-gray-600 text-center">
+            Default Admin: <span className="font-mono">admin / admin123</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const EmployeeView = ({ user, employees, attendance, onCheckIn, onCheckOut, onLogout, formatDate, getMyanmarDay }) => {
+  const employee = employees.find(e => e.id === user.employeeId);
+  const today = new Date().toISOString().split('T')[0];
+  const todayRecord = attendance.find(a => 
+    a.employeeId === user.employeeId && a.date === today
+  );
+  const myAttendance = attendance.filter(a => a.employeeId === user.employeeId);
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="bg-blue-600 text-white p-4 shadow-lg">
+        <div className="max-w-4xl mx-auto flex justify-between items-center">
+          <div>
+            <h1 className="text-2xl font-bold">မင်္ဂလာပါ {employee?.name}</h1>
+            <p className="text-blue-100">{employee?.typeName}</p>
+          </div>
+          <button 
+            onClick={onLogout}
+            className="flex items-center gap-2 bg-blue-700 hover:bg-blue-800 px-4 py-2 rounded-lg"
+          >
+            <LogOut size={20} />
+            <span>ထွက်မည်</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="max-w-4xl mx-auto p-6 space-y-6">
+        <div className="bg-white rounded-xl shadow-lg p-6">
+          <h2 className="text-xl font-bold mb-4">ယနေ့ အလုပ်ဝင်/ထွက် - {formatDate(today)} ({getMyanmarDay(today)})</h2>
+          {!todayRecord ? (
+            <button
+              onClick={() => onCheckIn(user.employeeId)}
+              className="w-full bg-green-600 text-white py-4 rounded-lg hover:bg-green-700 text-lg font-medium"
+            >
+              အလုပ်ဝင်ချိန် မှတ်တမ်းတင်မည်
+            </button>
+          ) : todayRecord.status === 'checked-in' ? (
+            <div className="space-y-4">
+              <div className="bg-green-50 p-4 rounded-lg">
+                <p className="text-green-800">
+                  ဝင်ချိန်: <span className="font-bold">{todayRecord.checkIn}</span>
+                </p>
+              </div>
+              <button
+                onClick={() => onCheckOut(todayRecord.id)}
+                className="w-full bg-orange-600 text-white py-4 rounded-lg hover:bg-orange-700 text-lg font-medium"
+              >
+                အလုပ်ထွက်ချိန် မှတ်တမ်းတင်မည်
+              </button>
+            </div>
+          ) : (
+            <div className="bg-blue-50 p-4 rounded-lg space-y-2">
+              <p className="text-blue-800">
+                ဝင်ချိန်: <span className="font-bold">{todayRecord.checkIn}</span>
+              </p>
+              <p className="text-blue-800">
+                ထွက်ချိန်: <span className="font-bold">{todayRecord.checkOut}</span>
+              </p>
+              {todayRecord.calculations && (
+                <div className="mt-4 pt-4 border-t border-blue-200">
+                  {todayRecord.calculations.lateMinutes > 0 && (
+                    <p className="text-red-600">
+                      နောက်ကျ: {todayRecord.calculations.lateMinutes} မိနစ် 
+                      (-{todayRecord.calculations.lateDeduction} ฿)
+                    </p>
+                  )}
+                  {todayRecord.calculations.earlyLeaveMinutes > 0 && (
+                    <p className="text-red-600">
+                      စောပြီးထွက်: {todayRecord.calculations.earlyLeaveMinutes} မိနစ် 
+                      (-{todayRecord.calculations.earlyLeaveDeduction} ฿)
+                    </p>
+                  )}
+                  {todayRecord.calculations.sundayDeduction > 0 && (
+                    <p className="text-red-600">
+                      တနင်္ဂနွေ ဖြတ်တောက်: (-{todayRecord.calculations.sundayDeduction.toFixed(2)} ฿)
+                    </p>
+                  )}
+                  {todayRecord.calculations.otMinutes > 0 && (
+                    <p className="text-green-600">
+                      OT: {todayRecord.calculations.otMinutes} မိနစ် 
+                      (+{todayRecord.calculations.otPayment.toFixed(2)} ฿)
+                    </p>
+                  )}
+                  <div className="mt-3 pt-3 border-t border-blue-300">
+                    <p className="font-bold text-lg">
+                      စုစုပေါင်း ဖြတ်တောက်ငွေ: 
+                      <span className="text-red-600"> -{todayRecord.calculations.totalDeduction.toFixed(2)} ฿</span>
+                    </p>
+                    <p className="font-bold text-lg">
+                      စုစုပေါင်း ရရှိငွေ: 
+                      <span className="text-green-600"> +{todayRecord.calculations.totalBonus.toFixed(2)} ฿</span>
+                    </p>
+                    <p className="font-bold text-xl text-blue-800 mt-2">
+                      အသားတင်ရငွေ: 
+                      <span className={todayRecord.calculations.totalBonus - todayRecord.calculations.totalDeduction >= 0 ? 'text-green-600' : 'text-red-600'}>
+                        {' '}{(todayRecord.calculations.totalBonus - todayRecord.calculations.totalDeduction).toFixed(2)} ฿
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white rounded-xl shadow-lg p-6">
+          <h2 className="text-xl font-bold mb-4">မှတ်တမ်းဟောင်းများ</h2>
+          <div className="space-y-2 max-h-96 overflow-y-auto">
+            {myAttendance.sort((a, b) => new Date(b.date) - new Date(a.date)).map(record => (
+              <div key={record.id} className="border rounded-lg p-4 hover:bg-gray-50">
+                <div className="flex justify-between items-start mb-2">
+                  <div>
+                    <p className="font-semibold">{formatDate(record.date)} ({getMyanmarDay(record.date)})</p>
+                    <p className="text-sm text-gray-600">
+                      {record.checkIn} - {record.checkOut || 'မထွက်သေး'}
+                    </p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-sm ${
+                    record.status === 'completed' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
+                  }`}>
+                    {record.status === 'completed' ? 'ပြီးစီး' : 'ဆောင်ရွက်ဆဲ'}
+                  </span>
+                </div>
+                {record.calculations && record.status === 'completed' && (
+                  <div className="mt-2 pt-2 border-t text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-red-600">ဖြတ်တောက်:</span>
+                      <span className="text-red-600 font-bold">-{record.calculations.totalDeduction.toFixed(2)} ฿</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-green-600">ရရှိငွေ:</span>
+                      <span className="text-green-600 font-bold">+{record.calculations.totalBonus.toFixed(2)} ฿</span>
+                    </div>
+                    <div className="flex justify-between mt-1 pt-1 border-t">
+                      <span className="font-bold">အသားတင်ရငွေ:</span>
+                      <span className={`font-bold ${(record.calculations.totalBonus - record.calculations.totalDeduction) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                        {(record.calculations.totalBonus - record.calculations.totalDeduction).toFixed(2)} ฿
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const DashboardView = ({ employees, attendance, customAdjustments, formatDate, getMyanmarDay }) => {
+  const today = new Date().toISOString().split('T')[0];
+  const todayAttendance = attendance.filter(a => a.date === today);
+  const checkedIn = todayAttendance.filter(a => a.status === 'checked-in').length;
+  const completed = todayAttendance.filter(a => a.status === 'completed').length;
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-2xl font-bold">ပင်မစာမျက်နှာ</h2>
+      
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="bg-blue-50 p-6 rounded-xl">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-blue-600 text-sm font-medium">စုစုပေါင်း ဝန်ထမ်း</p>
+              <p className="text-3xl font-bold text-blue-700">{employees.length}</p>
+            </div>
+            <Users className="text-blue-600" size={40} />
+          </div>
+        </div>
+
+        <div className="bg-green-50 p-6 rounded-xl">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-green-600 text-sm font-medium">ယနေ့ ဝင်ပြီး</p>
+              <p className="text-3xl font-bold text-green-700">{checkedIn + completed}</p>
+            </div>
+            <Clock className="text-green-600" size={40} />
+          </div>
+        </div>
+
+        <div className="bg-orange-50 p-6 rounded-xl">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-orange-600 text-sm font-medium">ယနေ့ ထွက်ပြီး</p>
+              <p className="text-3xl font-bold text-orange-700">{completed}</p>
+            </div>
+            <Calendar className="text-orange-600" size={40} />
+          </div>
+        </div>
+
+        <div className="bg-purple-50 p-6 rounded-xl">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-purple-600 text-sm font-medium">စုစုပေါင်း မှတ်တမ်း</p>
+              <p className="text-3xl font-bold text-purple-700">{attendance.length}</p>
+            </div>
+            <DollarSign className="text-purple-600" size={40} />
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border p-6">
+        <h3 className="text-lg font-bold mb-4">ယနေ့ လုပ်ဆောင်ချက်များ - {formatDate(today)} ({getMyanmarDay(today)})</h3>
+        <div className="space-y-2">
+          {todayAttendance.length === 0 ? (
+            <p className="text-gray-500 text-center py-8">ယနေ့ မှတ်တမ်းမရှိသေးပါ</p>
+          ) : (
+            todayAttendance.map(record => {
+              const employee = employees.find(e => e.id === record.employeeId);
+              return (
+                <div key={record.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                  <div>
+                    <p className="font-medium">{employee?.name}</p>
+                    <p className="text-sm text-gray-600">
+                      {record.checkIn} {record.checkOut && `- ${record.checkOut}`}
+                    </p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-sm ${
+                    record.status === 'completed' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
+                  }`}>
+                    {record.status === 'completed' ? 'ပြီးစီး' : 'ဆောင်ရွက်ဆဲ'}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const EmployeesManagement = ({ employees, onAdd, onUpdate, onDelete, currentUser, EMPLOYEE_TYPES }) => {
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [formData, setFormData] = useState({
+    name: '',
+    type: 'driver',
+    hasFullSundayOff: false,
+    phone: '',
+    email: ''
+  });
+
+  const handleSubmit = () => {
+    if (!formData.name || !formData.type) {
+      alert('အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်သွင်းပါ');
+      return;
+    }
+    
+    const employeeType = EMPLOYEE_TYPES[formData.type];
+    const dataToSave = {
+      ...formData,
+      typeName: employeeType.name
+    };
+    
+    if (editingId) {
+      onUpdate(editingId, dataToSave);
+      setEditingId(null);
+    } else {
+      onAdd(dataToSave);
+    }
+    setFormData({ name: '', type: 'driver', hasFullSundayOff: false, phone: '', email: '' });
+    setShowForm(false);
+  };
+
+  const handleEdit = (employee) => {
+    setFormData({
+      name: employee.name,
+      type: employee.type,
+      hasFullSundayOff: employee.hasFullSundayOff || false,
+      phone: employee.phone || '',
+      email: employee.email || ''
+    });
+    setEditingId(employee.id);
+    setShowForm(true);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-2xl font-bold">ဝန်ထမ်းများ စီမံခန့်ခွဲခြင်း</h2>
+        {!showForm && (
+          <button
+            onClick={() => setShowForm(true)}
+            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
+          >
+            <Plus size={20} />
+            <span>ဝန်ထမ်းအသစ် ထည့်မည်</span>
+          </button>
+        )}
+      </div>
+
+      {showForm && (
+        <div className="bg-blue-50 p-6 rounded-xl border-2 border-blue-200">
+          <h3 className="text-lg font-bold mb-4">
+            {editingId ? 'ဝန်ထမ်း ပြင်ဆင်ခြင်း' : 'ဝန်ထမ်းအသစ် ထည့်ခြင်း'}
+          </h3>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">အမည်</label>
+              <input
+                type="text"
+                value={formData.name}
+                onChange={(e) => setFormData({...formData, name: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">ရာထူး</label>
+              <select
+                value={formData.type}
+                onChange={(e) => setFormData({...formData, type: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              >
+                {Object.entries(EMPLOYEE_TYPES).map(([key, value]) => (
+                  <option key={key} value={key}>{value.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">ဖုန်းနံပါတ်</label>
+              <input
+                type="tel"
+                value={formData.phone}
+                onChange={(e) => setFormData({...formData, phone: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">အီးမေးလ်</label>
+              <input
+                type="email"
+                value={formData.email}
+                onChange={(e) => setFormData({...formData, email: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={formData.hasFullSundayOff}
+                  onChange={(e) => setFormData({...formData, hasFullSundayOff: e.target.checked})}
+                  className="w-4 h-4"
+                />
+                <span className="text-sm font-medium">တနင်္ဂနွေတိုင်း နားခွင့်ရှိသည်</span>
+              </label>
+            </div>
+            <div className="col-span-2">
+              <div className="bg-gray-100 p-3 rounded text-sm">
+                <p><strong>လစာ:</strong> {EMPLOYEE_TYPES[formData.type].baseSalary} ฿</p>
+                <p><strong>OT နှုန်း:</strong> {EMPLOYEE_TYPES[formData.type].otRate} ฿/မိနစ်</p>
+                <p><strong>နောက်ကျ/စောထွက် ဖြတ်တောက်:</strong> {EMPLOYEE_TYPES[formData.type].lateDeductionRate} ฿/မိနစ်</p>
+              </div>
+            </div>
+            <div className="col-span-2 flex gap-2">
+              <button
+                onClick={handleSubmit}
+                className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700"
+              >
+                <Save className="inline mr-2" size={20} />
+                သိမ်းမည်
+              </button>
+              <button
+                onClick={() => {
+                  setShowForm(false);
+                  setEditingId(null);
+                  setFormData({ name: '', type: 'driver', hasFullSundayOff: false, phone: '', email: '' });
+                }}
+                className="px-6 bg-gray-300 rounded-lg hover:bg-gray-400"
+              >
+                <X size={20} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-4">
+        {employees.length === 0 ? (
+          <p className="text-center text-gray-500 py-8">ဝန်ထမ်း မရှိသေးပါ</p>
+        ) : (
+          employees.map(employee => (
+            <div key={employee.id} className="bg-white border rounded-xl p-4 hover:shadow-lg transition">
+              <div className="flex justify-between items-start">
+                <div className="flex-1">
+                  <h3 className="text-lg font-bold">{employee.name}</h3>
+                  <p className="text-gray-600">{employee.typeName}</p>
+                  <p className="text-sm text-gray-500 mt-2">
+                    လစာ: {employee.baseSalary} ฿ | OT: {employee.otRate} ฿/မိနစ်
+                  </p>
+                  {employee.hasFullSundayOff && (
+                    <span className="inline-block mt-2 px-2 py-1 bg-green-100 text-green-700 text-xs rounded">
+                      တနင်္ဂနွေတိုင်း နားခွင့်ရှိသည်
+                    </span>
+                  )}
+                  {employee.phone && (
+                    <p className="text-sm text-gray-500 mt-1">ဖုန်း: {employee.phone}</p>
+                  )}
+                  {employee.email && (
+                    <p className="text-sm text-gray-500">အီးမေးလ်: {employee.email}</p>
+                  )}
+                </div>
+                {currentUser.role === 'admin' && (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => handleEdit(employee)}
+                      className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg"
+                    >
+                      <Edit size={20} />
+                    </button>
+                    <button
+                      onClick={() => onDelete(employee.id)}
+                      className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                    >
+                      <Trash2 size={20} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+};
+
+const AttendanceManagement = ({ employees, attendance, setAttendance, currentUser, calculatePayroll, createPendingChange, formatDate, getMyanmarDay }) => {
+  const [editingRecord, setEditingRecord] = useState(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [formData, setFormData] = useState({
+    employeeId: '',
+    date: '',
+    checkIn: '',
+    checkOut: ''
+  });
+
+  const handleUpdate = (recordId, updatedData) => {
+    if (currentUser.role === 'manager') {
+      createPendingChange({
+        type: 'attendance',
+        action: 'update',
+        recordId: recordId,
+        data: updatedData
+      });
+      alert('ပြင်ဆင်ချက်ကို Admin ၏ အတည်ပြုချက်အတွက် တင်သွင်းပြီးပါပြီ');
+      setEditingRecord(null);
+    } else {
+      setAttendance(prev => prev.map(record => {
+        if (record.id === recordId) {
+          const employee = employees.find(e => e.id === record.employeeId);
+          const calculations = updatedData.checkOut 
+            ? calculatePayroll(updatedData.checkIn, updatedData.checkOut, employee, updatedData.date || record.date)
+            : {};
+          return {
+            ...record,
+            ...updatedData,
+            calculations,
+            status: updatedData.checkOut ? 'completed' : 'checked-in'
+          };
+        }
+        return record;
+      }));
+      setEditingRecord(null);
+    }
+  };
+
+  const handleAdd = () => {
+    if (!formData.employeeId || !formData.date || !formData.checkIn) {
+      alert('အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်သွင်းပါ');
+      return;
+    }
+
+    if (currentUser.role === 'manager') {
+      createPendingChange({
+        type: 'attendance',
+        action: 'create',
+        data: formData
+      });
+      alert('မှတ်တမ်းကို Admin ၏ အတည်ပြုချက်အတွက် တင်သွင်းပြီးပါပြီ');
+    } else {
+      const employee = employees.find(e => e.id === formData.employeeId);
+      const calculations = formData.checkOut 
+        ? calculatePayroll(formData.checkIn, formData.checkOut, employee, formData.date)
+        : {};
+      
+      const newRecord = {
+        id: `att-${Date.now()}`,
+        ...formData,
+        calculations,
+        status: formData.checkOut ? 'completed' : 'checked-in'
+      };
+      
+      setAttendance(prev => [...prev, newRecord]);
+    }
+    
+    setFormData({ employeeId: '', date: '', checkIn: '', checkOut: '' });
+    setShowAddForm(false);
+  };
+
+  const handleDelete = (recordId) => {
+    if (currentUser.role === 'manager') {
+      if (confirm('မှတ်တမ်းကို ဖျက်ရန် သေချာပါသလား? (Admin ၏ အတည်ပြုချက် လိုအပ်သည်)')) {
+        createPendingChange({
+          type: 'attendance',
+          action: 'delete',
+          recordId: recordId
+        });
+        alert('ဖျက်သိမ်းချက်ကို Admin ၏ အတည်ပြုချက်အတွက် တင်သွင်းပြီးပါပြီ');
+      }
+    } else {
+      if (confirm('မှတ်တမ်းကို ဖျက်ရန် သေချာပါသလား?')) {
+        setAttendance(prev => prev.filter(r => r.id !== recordId));
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-2xl font-bold">မှတ်တမ်းများ စီမံခန့်ခွဲခြင်း</h2>
+        {!showAddForm && (
+          <button
+            onClick={() => setShowAddForm(true)}
+            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
+          >
+            <Plus size={20} />
+            <span>မှတ်တမ်း ထည့်မည်</span>
+          </button>
+        )}
+      </div>
+
+      {showAddForm && (
+        <div className="bg-blue-50 p-6 rounded-xl border-2 border-blue-200">
+          <h3 className="text-lg font-bold mb-4">မှတ်တမ်းအသစ် ထည့်ခြင်း</h3>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">ဝန်ထမ်း</label>
+              <select
+                value={formData.employeeId}
+                onChange={(e) => setFormData({...formData, employeeId: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              >
+                <option value="">ရွေးချယ်ပါ</option>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id}>{emp.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">ရက်စွဲ (dd-mm-yyyy)</label>
+              <input
+                type="date"
+                value={formData.date}
+                onChange={(e) => setFormData({...formData, date: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">ဝင်ချိန်</label>
+              <input
+                type="time"
+                value={formData.checkIn}
+                onChange={(e) => setFormData({...formData, checkIn: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">ထွက်ချိန်</label>
+              <input
+                type="time"
+                value={formData.checkOut}
+                onChange={(e) => setFormData({...formData, checkOut: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div className="col-span-2 flex gap-2">
+              <button
+                onClick={handleAdd}
+                className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700"
+              >
+                သိမ်းမည်
+              </button>
+              <button
+                onClick={() => {
+                  setShowAddForm(false);
+                  setFormData({ employeeId: '', date: '', checkIn: '', checkOut: '' });
+                }}
+                className="px-6 bg-gray-300 rounded-lg hover:bg-gray-400"
+              >
+                <X size={20} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {attendance.length === 0 ? (
+          <p className="text-center text-gray-500 py-8">မှတ်တမ်း မရှိသေးပါ</p>
+        ) : (
+          attendance.sort((a, b) => new Date(b.date) - new Date(a.date)).map(record => {
+            const employee = employees.find(e => e.id === record.employeeId);
+            const isEditing = editingRecord === record.id;
+
+            return (
+              <div key={record.id} className="bg-white border rounded-xl p-4 hover:shadow-lg transition">
+                {isEditing ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-sm mb-1">ရက်စွဲ</label>
+                        <input
+                          type="date"
+                          defaultValue={record.date}
+                          onChange={(e) => handleUpdate(record.id, { ...record, date: e.target.value })}
+                          className="w-full px-2 py-1 border rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm mb-1">ဝင်ချိန်</label>
+                        <input
+                          type="time"
+                          defaultValue={record.checkIn}
+                          onChange={(e) => handleUpdate(record.id, { ...record, checkIn: e.target.value })}
+                          className="w-full px-2 py-1 border rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm mb-1">ထွက်ချိန်</label>
+                        <input
+                          type="time"
+                          defaultValue={record.checkOut || ''}
+                          onChange={(e) => handleUpdate(record.id, { ...record, checkOut: e.target.value })}
+                          className="w-full px-2 py-1 border rounded"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setEditingRecord(null)}
+                      className="text-sm text-blue-600 hover:underline"
+                    >
+                      ပြီးပြီ
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex justify-between items-start">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-3 mb-2">
+                        <h3 className="font-bold">{employee?.name}</h3>
+                        <span className="text-sm text-gray-500">{formatDate(record.date)} ({getMyanmarDay(record.date)})</span>
+                        <span className={`px-2 py-1 rounded-full text-xs ${
+                          record.status === 'completed' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
+                        }`}>
+                          {record.status === 'completed' ? 'ပြီးစီး' : 'ဆောင်ရွက်ဆဲ'}
+                        </span>
+                      </div>
+                      <p className="text-sm text-gray-600">
+                        {record.checkIn} - {record.checkOut || 'မထွက်သေး'}
+                      </p>
+                      {record.calculations && Object.keys(record.calculations).length > 0 && (
+                        <div className="mt-3 pt-3 border-t grid grid-cols-3 gap-2 text-sm">
+                          {record.calculations.lateMinutes > 0 && (
+                            <div className="text-red-600">
+                              <p className="font-medium">နောက်ကျ</p>
+                              <p>{record.calculations.lateMinutes} မိနစ်</p>
+                              <p className="font-bold">-{record.calculations.lateDeduction} ฿</p>
+                            </div>
+                          )}
+                          {record.calculations.earlyLeaveMinutes > 0 && (
+                            <div className="text-orange-600">
+                              <p className="font-medium">စောထွက်</p>
+                              <p>{record.calculations.earlyLeaveMinutes} မိနစ်</p>
+                              <p className="font-bold">-{record.calculations.earlyLeaveDeduction} ฿</p>
+                            </div>
+                          )}
+                          {record.calculations.otMinutes > 0 && (
+                            <div className="text-green-600">
+                              <p className="font-medium">OT</p>
+                              <p>{record.calculations.otMinutes} မိနစ်</p>
+                              <p className="font-bold">+{record.calculations.otPayment.toFixed(2)} ฿</p>
+                            </div>
+                          )}
+                          {record.calculations.sundayDeduction > 0 && (
+                            <div className="text-red-600">
+                              <p className="font-medium">တနင်္ဂနွေ ဖြတ်တောက်</p>
+                              <p className="font-bold">-{record.calculations.sundayDeduction.toFixed(2)} ฿</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {record.calculations && Object.keys(record.calculations).length > 0 && (
+                        <div className="mt-3 pt-3 border-t bg-gray-50 p-3 rounded">
+                          <div className="flex justify-between text-sm mb-1">
+                            <span className="text-red-600">စုစုပေါင်း ဖြတ်တောက်ငွေ:</span>
+                            <span className="text-red-600 font-bold">-{record.calculations.totalDeduction.toFixed(2)} ฿</span>
+                          </div>
+                          <div className="flex justify-between text-sm mb-1">
+                            <span className="text-green-600">စုစုပေါင်း ရရှိငွေ:</span>
+                            <span className="text-green-600 font-bold">+{record.calculations.totalBonus.toFixed(2)} ฿</span>
+                          </div>
+                          <div className="flex justify-between text-base font-bold pt-2 border-t border-gray-300">
+                            <span>အသားတင်ရငွေ:</span>
+                            <span className={(record.calculations.totalBonus - record.calculations.totalDeduction) >= 0 ? 'text-green-600' : 'text-red-600'}>
+                              {(record.calculations.totalBonus - record.calculations.totalDeduction).toFixed(2)} ฿
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setEditingRecord(record.id)}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg"
+                      >
+                        <Edit size={20} />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(record.id)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        <Trash2 size={20} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};
+
+const AdjustmentsManagement = ({ employees, customAdjustments, onAdd, onDelete, formatDate }) => {
+  const [showForm, setShowForm] = useState(false);
+  const [formData, setFormData] = useState({
+    employeeId: '',
+    date: new Date().toISOString().split('T')[0],
+    type: 'deduction',
+    amount: '',
+    reason: ''
+  });
+
+  const handleSubmit = () => {
+    if (!formData.employeeId || !formData.amount || !formData.reason) {
+      alert('အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်သွင်းပါ');
+      return;
+    }
+    onAdd(formData);
+    setFormData({
+      employeeId: '',
+      date: new Date().toISOString().split('T')[0],
+      type: 'deduction',
+      amount: '',
+      reason: ''
+    });
+    setShowForm(false);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-2xl font-bold">ပေးချေ/ဖြတ်တောက် စီမံခန့်ခွဲခြင်း</h2>
+        {!showForm && (
+          <button
+            onClick={() => setShowForm(true)}
+            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
+          >
+            <Plus size={20} />
+            <span>အသစ် ထည့်မည်</span>
+          </button>
+        )}
+      </div>
+
+      {showForm && (
+        <div className="bg-blue-50 p-6 rounded-xl border-2 border-blue-200">
+          <h3 className="text-lg font-bold mb-4">ပေးချေ/ဖြတ်တောက် ထည့်ခြင်း</h3>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">ဝန်ထမ်း</label>
+                <select
+                  value={formData.employeeId}
+                  onChange={(e) => setFormData({...formData, employeeId: e.target.value})}
+                  className="w-full px-3 py-2 border rounded-lg"
+                >
+                  <option value="">ရွေးချယ်ပါ</option>
+                  {employees.map(emp => (
+                    <option key={emp.id} value={emp.id}>{emp.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">ရက်စွဲ</label>
+                <input
+                  type="date"
+                  value={formData.date}
+                  onChange={(e) => setFormData({...formData, date: e.target.value})}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">အမျိုးအစား</label>
+                <select
+                  value={formData.type}
+                  onChange={(e) => setFormData({...formData, type: e.target.value})}
+                  className="w-full px-3 py-2 border rounded-lg"
+                >
+                  <option value="deduction">ဖြတ်တောက်</option>
+                  <option value="bonus">ပေးချေ</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">ပမာဏ (฿)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formData.amount}
+                  onChange={(e) => setFormData({...formData, amount: e.target.value})}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">အကြောင်းအရာ</label>
+              <textarea
+                value={formData.reason}
+                onChange={(e) => setFormData({...formData, reason: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+                rows="3"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={handleSubmit}
+                className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700"
+              >
+                သိမ်းမည်
+              </button>
+              <button
+                onClick={() => setShowForm(false)}
+                className="px-6 bg-gray-300 rounded-lg hover:bg-gray-400"
+              >
+                <X size={20} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {customAdjustments.length === 0 ? (
+          <p className="text-center text-gray-500 py-8">ပေးချေ/ဖြတ်တောက် မှတ်တမ်း မရှိသေးပါ</p>
+        ) : (
+          customAdjustments.sort((a, b) => new Date(b.date) - new Date(a.date)).map(adj => {
+            const employee = employees.find(e => e.id === adj.employeeId);
+            return (
+              <div key={adj.id} className="bg-white border rounded-xl p-4 hover:shadow-lg transition">
+                <div className="flex justify-between items-start">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-2">
+                      <h3 className="font-bold">{employee?.name}</h3>
+                      <span className="text-sm text-gray-500">{formatDate(adj.date)}</span>
+                      <span className={`px-3 py-1 rounded-full text-sm ${
+                        adj.type === 'bonus' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                      }`}>
+                        {adj.type === 'bonus' ? 'ပေးချေ' : 'ဖြတ်တောက်'}
+                      </span>
+                    </div>
+                    <p className="text-lg font-bold mb-2">
+                      {adj.type === 'bonus' ? '+' : '-'}{adj.amount} ฿
+                    </p>
+                    <p className="text-sm text-gray-600">{adj.reason}</p>
+                  </div>
+                  <button
+                    onClick={() => onDelete(adj.id)}
+                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                  >
+                    <Trash2 size={20} />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};
+
+const PendingApprovals = ({ pendingChanges, employees, attendance, onApprove, onReject, formatDate, getMyanmarDay }) => {
+  const pending = pendingChanges.filter(c => c.status === 'pending');
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-2xl font-bold">အတည်ပြုရန် စောင့်ဆိုင်းနေသော ပြင်ဆင်ချက်များ</h2>
+
+      {pending.length === 0 ? (
+        <p className="text-center text-gray-500 py-8">အတည်ပြုရန် ပြင်ဆင်ချက်များ မရှိပါ</p>
+      ) : (
+        <div className="space-y-4">
+          {pending.map(change => {
+            const employee = employees.find(e => e.id === (change.data?.employeeId || attendance.find(a => a.id === change.recordId)?.employeeId));
+            
+            return (
+              <div key={change.id} className="bg-white border-2 border-yellow-300 rounded-xl p-4">
+                <div className="flex justify-between items-start mb-4">
+                  <div>
+                    <h3 className="font-bold text-lg">{employee?.name}</h3>
+                    <p className="text-sm text-gray-600">
+                      {change.action === 'create' && 'မှတ်တမ်းအသစ် ထည့်ခြင်း'}
+                      {change.action === 'update' && 'မှတ်တမ်း ပြင်ဆင်ခြင်း'}
+                      {change.action === 'delete' && 'မှတ်တမ်း ဖျက်သိမ်းခြင်း'}
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">{formatDate(change.createdAt)}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => onApprove(change.id)}
+                      className="flex items-center gap-1 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
+                    >
+                      <CheckCircle size={16} />
+                      <span>အတည်ပြု</span>
+                    </button>
+                    <button
+                      onClick={() => onReject(change.id)}
+                      className="flex items-center gap-1 px-3 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                    >
+                      <XCircle size={16} />
+                      <span>ပယ်ချ</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-gray-50 p-3 rounded-lg">
+                  {change.action !== 'delete' && change.data && (
+                    <div className="space-y-1 text-sm">
+                      {change.data.date && (
+                        <p><strong>ရက်စွဲ:</strong> {formatDate(change.data.date)} ({getMyanmarDay(change.data.date)})</p>
+                      )}
+                      {change.data.checkIn && (
+                        <p><strong>ဝင်ချိန်:</strong> {change.data.checkIn}</p>
+                      )}
+                      {change.data.checkOut && (
+                        <p><strong>ထွက်ချိန်:</strong> {change.data.checkOut}</p>
+                      )}
+                    </div>
+                  )}
+                  {change.action === 'delete' && (
+                    <p className="text-sm text-red-600">ဤမှတ်တမ်းကို ဖျက်သိမ်းမည်</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const SettingsManagement = ({ settings, setSettings, users, setUsers, employees }) => {
+  const [activeSection, setActiveSection] = useState('general');
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [newUser, setNewUser] = useState({
+    username: '',
+    password: '',
+    name: '',
+    role: 'manager',
+    employeeId: ''
+  });
+
+  const handleAddUser = () => {
+    if (!newUser.username || !newUser.password || !newUser.name) {
+      alert('အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်သွင်းပါ');
+      return;
+    }
+
+    const user = {
+      ...newUser,
+      id: `user-${Date.now()}`
+    };
+    setUsers(prev => [...prev, user]);
+    setNewUser({ username: '', password: '', name: '', role: 'manager', employeeId: '' });
+    setShowAddUser(false);
+  };
+
+  const handleDeleteUser = (userId) => {
+    if (confirm('အသုံးပြုသူကို ဖျက်ရန် သေချာပါသလား?')) {
+      setUsers(prev => prev.filter(u => u.id !== userId));
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-2xl font-bold">ဆက်တင်များ စီမံခန့်ခွဲခြင်း</h2>
+
+      <div className="flex gap-2 mb-6">
+        <button
+          onClick={() => setActiveSection('general')}
+          className={`px-4 py-2 rounded-lg ${
+            activeSection === 'general' ? 'bg-blue-600 text-white' : 'bg-gray-200'
+          }`}
+        >
+          အထွေထွေ
+        </button>
+        <button
+          onClick={() => setActiveSection('users')}
+          className={`px-4 py-2 rounded-lg ${
+            activeSection === 'users' ? 'bg-blue-600 text-white' : 'bg-gray-200'
+          }`}
+        >
+          အသုံးပြုသူများ
+        </button>
+      </div>
+
+      {activeSection === 'general' && (
+        <div className="bg-white border rounded-xl p-6 space-y-4">
+          <h3 className="text-lg font-bold mb-4">အလုပ်ချိန် ဆက်တင်များ</h3>
+          
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">အလုပ်စချိန်</label>
+              <input
+                type="time"
+                value={settings.workStartTime}
+                onChange={(e) => setSettings({...settings, workStartTime: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">အလုပ်ဆုံးချိန်</label>
+              <input
+                type="time"
+                value={settings.workEndTime}
+                onChange={(e) => setSettings({...settings, workEndTime: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">ဒေတာ သိမ်းဆည်းမည့်ရက် (ရက်)</label>
+              <input
+                type="number"
+                value={settings.dataRetentionDays}
+                onChange={(e) => setSettings({...settings, dataRetentionDays: parseInt(e.target.value)})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">သတိပေး စတင်ရက် (ရက်)</label>
+              <input
+                type="number"
+                value={settings.notificationDays}
+                onChange={(e) => setSettings({...settings, notificationDays: parseInt(e.target.value)})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'users' && (
+        <div className="space-y-4">
+          <div className="flex justify-between items-center">
+            <h3 className="text-lg font-bold">အသုံးပြုသူများ စီမံခန့်ခွဲခြင်း</h3>
+            {!showAddUser && (
+              <button
+                onClick={() => setShowAddUser(true)}
+                className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
+              >
+                <Plus size={20} />
+                <span>အသုံးပြုသူ ထည့်မည်</span>
+              </button>
+            )}
+          </div>
+
+          {showAddUser && (
+            <div className="bg-blue-50 p-6 rounded-xl border-2 border-blue-200">
+              <h4 className="font-bold mb-4">အသုံးပြုသူအသစ် ထည့်ခြင်း</h4>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium mb-1">အသုံးပြုသူအမည်</label>
+                  <input
+                    type="text"
+                    value={newUser.username}
+                    onChange={(e) => setNewUser({...newUser, username: e.target.value})}
+                    className="w-full px-3 py-2 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">စကားဝှက်</label>
+                  <input
+                    type="password"
+                    value={newUser.password}
+                    onChange={(e) => setNewUser({...newUser, password: e.target.value})}
+                    className="w-full px-3 py-2 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">အမည်</label>
+                  <input
+                    type="text"
+                    value={newUser.name}
+                    onChange={(e) => setNewUser({...newUser, name: e.target.value})}
+                    className="w-full px-3 py-2 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">ရာထူး</label>
+                  <select
+                    value={newUser.role}
+                    onChange={(e) => setNewUser({...newUser, role: e.target.value})}
+                    className="w-full px-3 py-2 border rounded-lg"
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="manager">Manager</option>
+                    <option value="employee">Employee</option>
+                  </select>
+                </div>
+                {newUser.role === 'employee' && (
+                  <div className="col-span-2">
+                    <label className="block text-sm font-medium mb-1">ဝန်ထမ်း</label>
+                    <select
+                      value={newUser.employeeId}
+                      onChange={(e) => setNewUser({...newUser, employeeId: e.target.value})}
+                      className="w-full px-3 py-2 border rounded-lg"
+                    >
+                      <option value="">ရွေးချယ်ပါ</option>
+                      {employees.map(emp => (
+                        <option key={emp.id} value={emp.id}>{emp.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="col-span-2 flex gap-2">
+                  <button
+                    onClick={handleAddUser}
+                    className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700"
+                  >
+                    သိမ်းမည်
+                  </button>
+                  <button
+                    onClick={() => setShowAddUser(false)}
+                    className="px-6 bg-gray-300 rounded-lg hover:bg-gray-400"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            {users.map(user => (
+              <div key={user.id} className="bg-white border rounded-xl p-4 flex justify-between items-center">
+                <div>
+                  <p className="font-bold">{user.name}</p>
+                  <p className="text-sm text-gray-600">@{user.username} - {user.role}</p>
+                </div>
+                {user.role !== 'admin' && (
+                  <button
+                    onClick={() => handleDeleteUser(user.id)}
+                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                  >
+                    <Trash2 size={20} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const PayrollSummary = ({ employees, attendance, customAdjustments, payrollSummaries, setPayrollSummaries, formatDate, getMyanmarDay }) => {
+  const [selectedEmployee, setSelectedEmployee] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [showCreateReport, setShowCreateReport] = useState(false);
+  const [reportData, setReportData] = useState({
+    title: '',
+    startDate: '',
+    endDate: '',
+    notes: ''
+  });
+
+  // Calculate payroll for an employee within date range
+  const calculateEmployeePayroll = (employeeId, start, end) => {
+    const empAttendance = attendance.filter(a => {
+      if (a.employeeId !== employeeId) return false;
+      if (a.status !== 'completed') return false;
+      const aDate = new Date(a.date);
+      const sDate = start ? new Date(start) : new Date('2000-01-01');
+      const eDate = end ? new Date(end) : new Date('2100-12-31');
+      return aDate >= sDate && aDate <= eDate;
+    });
+
+    const empAdjustments = customAdjustments.filter(adj => {
+      if (adj.employeeId !== employeeId) return false;
+      const aDate = new Date(adj.date);
+      const sDate = start ? new Date(start) : new Date('2000-01-01');
+      const eDate = end ? new Date(end) : new Date('2100-12-31');
+      return aDate >= sDate && aDate <= eDate;
+    });
+
+    let totalDeductions = 0;
+    let totalBonuses = 0;
+    let workDays = empAttendance.length;
+
+    empAttendance.forEach(record => {
+      if (record.calculations) {
+        totalDeductions += record.calculations.totalDeduction || 0;
+        totalBonuses += record.calculations.totalBonus || 0;
+      }
+    });
+
+    empAdjustments.forEach(adj => {
+      if (adj.type === 'deduction') {
+        totalDeductions += parseFloat(adj.amount);
+      } else {
+        totalBonuses += parseFloat(adj.amount);
+      }
+    });
+
+    const netSalary = totalBonuses - totalDeductions;
+
+    return {
+      workDays,
+      totalDeductions,
+      totalBonuses,
+      netSalary,
+      records: empAttendance,
+      adjustments: empAdjustments
+    };
+  };
+
+  // Get payroll data for display
+  const getPayrollData = () => {
+    const employeeList = selectedEmployee === 'all' 
+      ? employees 
+      : employees.filter(e => e.id === selectedEmployee);
+
+    return employeeList.map(emp => {
+      const payroll = calculateEmployeePayroll(emp.id, startDate, endDate);
+      return {
+        employee: emp,
+        ...payroll
+      };
+    });
+  };
+
+  const handleCreateReport = () => {
+    if (!reportData.title || !reportData.startDate || !reportData.endDate) {
+      alert('အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်သွင်းပါ');
+      return;
+    }
+
+    const payrollData = getPayrollData();
+    const newReport = {
+      id: `report-${Date.now()}`,
+      ...reportData,
+      data: payrollData,
+      createdAt: new Date().toISOString()
+    };
+
+    setPayrollSummaries(prev => [...prev, newReport]);
+    setReportData({ title: '', startDate: '', endDate: '', notes: '' });
+    setShowCreateReport(false);
+    alert('လစာစာရင်းအနှစ်ချုပ် ဖန်တီးပြီးပါပြီ');
+  };
+
+  const handleDeleteReport = (reportId) => {
+    if (confirm('စာရင်းအနှစ်ချုပ်ကို ဖျက်ရန် သေချာပါသလား?')) {
+      setPayrollSummaries(prev => prev.filter(r => r.id !== reportId));
+    }
+  };
+
+  const payrollData = getPayrollData();
+  const grandTotal = payrollData.reduce((sum, item) => sum + item.netSalary, 0);
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-2xl font-bold">လစာစာရင်း အနှစ်ချုပ်</h2>
+
+      {/* Filters */}
+      <div className="bg-white border rounded-xl p-4">
+        <h3 className="font-bold mb-3">စစ်ထုတ်ရန်</h3>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">ဝန်ထမ်း</label>
+            <select
+              value={selectedEmployee}
+              onChange={(e) => setSelectedEmployee(e.target.value)}
+              className="w-full px-3 py-2 border rounded-lg"
+            >
+              <option value="all">အားလုံး</option>
+              {employees.map(emp => (
+                <option key={emp.id} value={emp.id}>{emp.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium mb-1">စတင်ရက်</label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full px-3 py-2 border rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium mb-1">ဆုံးရက်</label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full px-3 py-2 border rounded-lg"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              onClick={() => setShowCreateReport(true)}
+              className="w-full bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700"
+            >
+              စာရင်းအနှစ်ချုပ် သိမ်းမည်
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Create Report Form */}
+      {showCreateReport && (
+        <div className="bg-green-50 border-2 border-green-200 rounded-xl p-6">
+          <h3 className="font-bold mb-4">လစာစာရင်းအနှစ်ချုပ် ဖန်တီးခြင်း</h3>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">ခေါင်းစဉ်</label>
+              <input
+                type="text"
+                value={reportData.title}
+                onChange={(e) => setReportData({...reportData, title: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+                placeholder="ဥပမာ: စက်တင်ဘာလ 2025 လစာစာရင်း"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">မှတ်ချက်</label>
+              <input
+                type="text"
+                value={reportData.notes}
+                onChange={(e) => setReportData({...reportData, notes: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+                placeholder="မှတ်ချက် (optional)"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">စတင်ရက်</label>
+              <input
+                type="date"
+                value={reportData.startDate}
+                onChange={(e) => setReportData({...reportData, startDate: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">ဆုံးရက်</label>
+              <input
+                type="date"
+                value={reportData.endDate}
+                onChange={(e) => setReportData({...reportData, endDate: e.target.value})}
+                className="w-full px-3 py-2 border rounded-lg"
+              />
+            </div>
+            <div className="col-span-2 flex gap-2">
+              <button
+                onClick={handleCreateReport}
+                className="flex-1 bg-green-600 text-white py-2 rounded-lg hover:bg-green-700"
+              >
+                ဖန်တီးမည်
+              </button>
+              <button
+                onClick={() => setShowCreateReport(false)}
+                className="px-6 bg-gray-300 rounded-lg hover:bg-gray-400"
+              >
+                <X size={20} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Current View Summary */}
+      <div className="bg-white border rounded-xl overflow-hidden">
+        <div className="bg-blue-600 text-white p-4">
+          <h3 className="text-lg font-bold">လက်ရှိကြည့်ရှုနေသော စာရင်း</h3>
+          <p className="text-sm text-blue-100">
+            {startDate && endDate 
+              ? `${formatDate(startDate)} မှ ${formatDate(endDate)} အထိ`
+              : 'အားလုံး'}
+          </p>
+        </div>
+        
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-4 py-3 text-left">ဝန်ထမ်း</th>
+                <th className="px-4 py-3 text-left">ရာထူး</th>
+                <th className="px-4 py-3 text-center">လုပ်ငန်းရက်</th>
+                <th className="px-4 py-3 text-right">ဖြတ်တောက်ငွေ</th>
+                <th className="px-4 py-3 text-right">ရရှိငွေ</th>
+                <th className="px-4 py-3 text-right">အသားတင်ရငွေ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payrollData.length === 0 ? (
+                <tr>
+                  <td colSpan="6" className="text-center py-8 text-gray-500">
+                    ဒေတာ မရှိပါ
+                  </td>
+                </tr>
+              ) : (
+                payrollData.map(item => (
+                  <tr key={item.employee.id} className="border-t hover:bg-gray-50">
+                    <td className="px-4 py-3 font-medium">{item.employee.name}</td>
+                    <td className="px-4 py-3 text-sm text-gray-600">{item.employee.typeName}</td>
+                    <td className="px-4 py-3 text-center">{item.workDays}</td>
+                    <td className="px-4 py-3 text-right text-red-600">
+                      -{item.totalDeductions.toFixed(2)} ฿
+                    </td>
+                    <td className="px-4 py-3 text-right text-green-600">
+                      +{item.totalBonuses.toFixed(2)} ฿
+                    </td>
+                    <td className="px-4 py-3 text-right font-bold">
+                      <span className={item.netSalary >= 0 ? 'text-green-600' : 'text-red-600'}>
+                        {item.netSalary.toFixed(2)} ฿
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {payrollData.length > 0 && (
+              <tfoot className="bg-blue-50 font-bold">
+                <tr>
+                  <td colSpan="3" className="px-4 py-3 text-right">စုစုပေါင်း:</td>
+                  <td className="px-4 py-3 text-right text-red-600">
+                    -{payrollData.reduce((sum, item) => sum + item.totalDeductions, 0).toFixed(2)} ฿
+                  </td>
+                  <td className="px-4 py-3 text-right text-green-600">
+                    +{payrollData.reduce((sum, item) => sum + item.totalBonuses, 0).toFixed(2)} ฿
+                  </td>
+                  <td className="px-4 py-3 text-right text-lg">
+                    <span className={grandTotal >= 0 ? 'text-green-600' : 'text-red-600'}>
+                      {grandTotal.toFixed(2)} ฿
+                    </span>
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </div>
+
+      {/* Saved Reports */}
+      <div className="bg-white border rounded-xl p-6">
+        <h3 className="text-lg font-bold mb-4">သိမ်းဆည်းထားသော စာရင်းအနှစ်ချုပ်များ</h3>
+        {payrollSummaries.length === 0 ? (
+          <p className="text-center text-gray-500 py-8">သိမ်းဆည်းထားသော စာရင်းမရှိသေးပါ</p>
+        ) : (
+          <div className="space-y-3">
+            {payrollSummaries.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(report => {
+              const totalNet = report.data.reduce((sum, item) => sum + item.netSalary, 0);
+              return (
+                <div key={report.id} className="border rounded-lg p-4 hover:shadow-md transition">
+                  <div className="flex justify-between items-start">
+                    <div className="flex-1">
+                      <h4 className="font-bold text-lg">{report.title}</h4>
+                      <p className="text-sm text-gray-600">
+                        {formatDate(report.startDate)} မှ {formatDate(report.endDate)} အထိ
+                      </p>
+                      {report.notes && (
+                        <p className="text-sm text-gray-500 mt-1">{report.notes}</p>
+                      )}
+                      <div className="mt-2 flex gap-4 text-sm">
+                        <span className="text-gray-600">
+                          ဝန်ထမ်း: <strong>{report.data.length}</strong> ဦး
+                        </span>
+                        <span className="text-gray-600">
+                          စုစုပေါင်း: 
+                          <strong className={totalNet >= 0 ? 'text-green-600' : 'text-red-600'}>
+                            {' '}{totalNet.toFixed(2)} ฿
+                          </strong>
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-400 mt-2">
+                        ဖန်တီးသည့်ရက်: {formatDate(report.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => {
+                          setStartDate(report.startDate);
+                          setEndDate(report.endDate);
+                          setSelectedEmployee('all');
+                        }}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg"
+                        title="ကြည့်ရှုမည်"
+                      >
+                        <Calendar size={20} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteReport(report.id)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        <Trash2 size={20} />
+                      </button>
+                    </div>
+                  </div>
+                  
+                  {/* Expandable detail view */}
+                  <details className="mt-3">
+                    <summary className="cursor-pointer text-sm text-blue-600 hover:underline">
+                      အသေးစိတ်ကြည့်ရှုရန်
+                    </summary>
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead className="bg-gray-100">
+                          <tr>
+                            <th className="px-3 py-2 text-left">ဝန်ထမ်း</th>
+                            <th className="px-3 py-2 text-center">ရက်</th>
+                            <th className="px-3 py-2 text-right">ဖြတ်တောက်</th>
+                            <th className="px-3 py-2 text-right">ရရှိ</th>
+                            <th className="px-3 py-2 text-right">အသားတင်</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.data.map(item => (
+                            <tr key={item.employee.id} className="border-t">
+                              <td className="px-3 py-2">{item.employee.name}</td>
+                              <td className="px-3 py-2 text-center">{item.workDays}</td>
+                              <td className="px-3 py-2 text-right text-red-600">
+                                -{item.totalDeductions.toFixed(2)}
+                              </td>
+                              <td className="px-3 py-2 text-right text-green-600">
+                                +{item.totalBonuses.toFixed(2)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-bold">
+                                {item.netSalary.toFixed(2)} ฿
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default AttendanceSystem;
